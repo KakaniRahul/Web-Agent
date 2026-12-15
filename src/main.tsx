@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
 import { Activity, ArrowRight, ArrowUpRight, ClipboardList, FileText, House, Info, Link2, Mic, Search, Settings, UserRoundCheck, X } from 'lucide-react'
-import { classify, createRun, examples, stopRun, transition, type AgentEvent, type Run } from './engine'
+import { classify, examples, LiveAgentController, stopRun, type AgentEvent, type Run } from './engine'
 import { Inspector, Route } from './route'
-import { commandFor, context, inputOptions, review } from './agent-assist'
+import { commandFor, context } from './agent-assist'
 import { useSpeaker, useVoice } from './speech'
 import { defaults, Environment, Modal, readStored, Settings as PreferencesForm, Waymark, writeStored, type Preferences } from './chrome'
 import { Access, announcement, Execution, Help, History, terminal, tools, type Tool } from './workspaces'
@@ -33,7 +33,7 @@ function App() {
   const dialogTrigger = useRef<HTMLElement | null>(null)
   const changeFocus = useRef(false)
   const [commandNotice, setCommandNotice] = useState('')
-  const approvalIntent = useRef<{ eventId: string; expires: number; spoken: boolean } | null>(null)
+  const liveAgent = useRef(new LiveAgentController())
   const voiceAction = useRef<(text: string, confidence?: number, spoken?: boolean) => void>(() => {})
   const speaker = useSpeaker(prefs.rate, prefs.voiceURI)
   const voice = useVoice((text, final, confidence, commands) => {
@@ -50,14 +50,8 @@ function App() {
   const inspected = dialog?.key === 'inspect'
     ? (dialog.run.id === run?.id ? run : dialog.run)?.events.find(event => event.id === dialog.eventId) : undefined
   const spring = still ? { duration: 0 } : { type: 'spring' as const, duration: .52, bounce: .06 }
-
   useEffect(() => { writeStored('wayfarer.preferences', prefs) }, [prefs])
   useEffect(() => { writeStored('wayfarer.history', history) }, [history])
-  useEffect(() => {
-    if (run?.status !== 'Running') return
-    const timer = window.setTimeout(() => setRun(previous => previous === run ? transition(run) : previous), 1200)
-    return () => window.clearTimeout(timer)
-  }, [run])
   useEffect(() => {
     if (run && terminal(run)) setHistory(previous => previous.some(item => item.id === run.id) ? previous : [run, ...previous].slice(0, 40))
   }, [run])
@@ -118,29 +112,23 @@ function App() {
   function launch(value: string, guided = false) {
     if (activeRun) { openRun(); return }
     const instruction = value.trim()
-    if (!instruction) { setFormError('Enter an instruction to start a preview.'); taskRef.current?.focus(); return }
+    if (!instruction) { setFormError('Enter an instruction to start.'); taskRef.current?.focus(); return }
     let destination = ''
     if (target.trim()) {
       try {
-        const url = new URL(target.trim())
-        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Error()
+        const url = new URL(target.trim().startsWith('http') ? target.trim() : 'https://' + target.trim())
         destination = url.href
       } catch {
-        setFormError('Enter an HTTP or HTTPS website address, such as https://example.org.')
+        setFormError('Enter a valid website address, such as https://example.org.')
         setTargetOpen(true)
         requestAnimationFrame(() => document.getElementById('target')?.focus())
         return
       }
     }
-    const category = classify(instruction)
-    if (!category) {
-      setFormError('This instruction is outside the preview. Try Search, Compare, Register, Fill a form or the recovery example in Help.')
-      return
-    }
     setFormError('')
-    approvalIntent.current = null
-    setRun(createRun(instruction, category, destination))
     setArchived(null)
+    const lang = navigator.language || 'en-IN'
+    liveAgent.current.start(instruction, destination, lang, setRun)
     if (!guided) openRun()
   }
 
@@ -149,50 +137,28 @@ function App() {
     if (announce) play(text)
   }
 
-  voiceAction.current = (text, confidence, spoken = false) => {
-    const { key, index } = commandFor(text)
-    const intent = approvalIntent.current
-    if (key !== 'confirm' && key !== 'repeat') approvalIntent.current = null
+  voiceAction.current = (text) => {
+    const { key } = commandFor(text)
     if (dialog) { respond('Close the dialog before running another command.', false); return }
     if (key === 'home') { selectHome(); return }
     if (key === 'silent') { speaker.stop(); return }
     if (key === 'repeat') { respond(reading || latest); return }
-    if (key === 'location' || key === 'next' || key === 'options' || key === 'page' || key === 'errors' || key === 'review') {
-      const action = { location: 'Where am I?', next: 'What happens next?', options: 'Explain choices', page: 'Describe page', errors: 'Error recovery', review: 'Review before submitting' }[key]
-      respond(context(run, action)); return
-    }
     if (!activeRun && (key === 'start' || classify(text))) { launch(key === 'start' ? task : text); return }
-    if (!run || !activeRun) { respond('There is no active task. Try a sample instruction such as “Find a free AI workshop.”'); return }
-    if (key === 'inspect') { inspect(run, run.events[run.index]); return }
-    if (key === 'pause' && run.status === 'Running') { setRun({ ...run, status: 'Paused' }); respond('Task paused.'); return }
-    if (key === 'resume' && run.status === 'Paused') { setRun({ ...run, status: 'Running' }); respond('Task resumed.'); return }
-    if (key === 'stop' || key === 'reject' && run.status === 'Approval required') {
+    if (!run || !activeRun) { respond('There is no active task.'); return }
+    if (key === 'pause' && run.status === 'Running') { liveAgent.current.pause(); setRun({ ...run, status: 'Paused' }); respond('Task paused.'); return }
+    if (key === 'resume' && run.status === 'Paused') { liveAgent.current.resume(); setRun({ ...run, status: 'Running' }); respond('Task resumed.'); return }
+    if (key === 'stop' || key === 'reject') {
+      liveAgent.current.stop()
       const stopped = stopRun(run, key === 'reject')
       setRun(stopped); respond(stopped.summary); return
     }
-    if (key === 'select' && run.status === 'Input required') {
-      const choice = inputOptions(run)[index]
-      if (!choice) { respond('That option is unavailable. Ask me to read your options.'); return }
-      if (run.events[run.index].operation === 'choose' && choice.value !== 'practical') { respond('That workshop is full or has a fee. Ask me to read your options.'); return }
-      setRun(transition(run, choice.value)); respond('Selected ' + choice.label + '.'); return
-    }
-    if (run.status === 'Approval required' && (key === 'approval' || key === 'confirm')) {
-      const eventId = run.events[run.index].id
-      const reliable = !spoken || (confidence !== undefined && confidence >= .78)
-      if (!reliable) {
-        approvalIntent.current = null
-        respond(review(run) + ' Voice confidence was too low. Say “Approve” clearly to restart confirmation, or use the Approve button.')
-        return
-      }
-      if (key === 'confirm' && intent?.eventId === eventId && intent.expires >= Date.now() && intent.spoken === spoken) {
-        approvalIntent.current = null
-        setRun(transition(run, 'approve')); respond('Approved. Simulated submission is in progress.'); return
-      }
-      approvalIntent.current = key === 'approval' ? { eventId, expires: Date.now() + 60000, spoken } : null
-      respond(review(run) + (key === 'approval' ? ' To explicitly approve, ' + (spoken ? 'say' : 'enter') + ' “Confirm simulated submission”.' : ' Start by saying or entering “Approve”.'))
+    if ((key === 'approval' || key === 'confirm') && ['Approval required', 'Input required'].includes(run.status)) {
+      liveAgent.current.resume()
+      setRun({ ...run, status: 'Running', choices: undefined })
+      respond('Resumed.')
       return
     }
-    respond('That command is unavailable at this step. Ask “Where am I?” or “Read my options”.')
+    respond(context(run, 'Where am I?'))
   }
 
   useEffect(() => {
@@ -210,14 +176,6 @@ function App() {
     setReading(value)
     if (speaker.supported) voice.suspend()
     speaker.speak(value)
-  }
-  function editAnswer() {
-    if (!run || run.status !== 'Approval required') return
-    const index = run.events.map((event, i) => i < run.index && event.gate === 'input').lastIndexOf(true)
-    if (index < 0) return
-    approvalIntent.current = null
-    const events = run.events.map((item, i) => i < index ? item : { ...item, status: i === index ? 'Input required' as const : 'Pending' as const, timestamp: undefined, duration: undefined, startedAt: i === index ? Date.now() : undefined })
-    setRun({ ...run, index, status: 'Input required', events })
   }
   function inspect(currentRun: Run, event: AgentEvent) { openDialog({ key: 'inspect', run: currentRun, eventId: event.id }) }
   function updatePref<K extends keyof Preferences>(key: K, value: Preferences[K]) {
@@ -245,7 +203,7 @@ function App() {
           <AnimatePresence initial={false}>
             {route && <motion.section key={route.id} className="route-deck" aria-label="Adaptive navigation canvas"
               initial={still ? false : { opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: still ? 0 : .3 }}>
-              <div className="deck-head"><span className="eyebrow"><Waymark /> Execution route</span><span className="preview-tag"><span /> Simulated preview</span></div>
+              <div className="deck-head"><span className="eyebrow"><Waymark /> Execution route</span><span className="preview-tag"><span /> Live cloud agent</span></div>
               <Route run={route} still={still} inspect={event => inspect(route, event)} />
             </motion.section>}
           </AnimatePresence>
@@ -273,14 +231,14 @@ function App() {
               <div className="composer-controls">
                 {task && <button className="icon-button clear-task" type="button" aria-label="Clear instruction" title="Clear instruction" onClick={() => { setTask(''); setFormError(''); taskRef.current?.focus() }}><X size={18} /></button>}
                 <button className={'mic-button' + (voice.listening ? ' listening' : '')} type="button" aria-label={voice.listening ? 'Stop listening' : 'Dictate instruction'} aria-pressed={voice.listening} title="Voice input" onClick={() => voice.toggle(false)}><Mic size={26} /></button>
-                <button className="submit" type="submit" aria-label="Start task preview" title="Start preview"><ArrowRight size={31} strokeWidth={1.65} /></button>
+                <button className="submit" type="submit" aria-label="Start task" title="Start task"><ArrowRight size={31} strokeWidth={1.65} /></button>
               </div>
             </div>
             <div className="composer-meta">
-              <button className="text-button" type="button" aria-expanded={targetOpen} aria-controls="target-field" onClick={() => setTargetOpen(!targetOpen)}><Link2 size={14} /> {target ? 'Target website' : 'Add a website'}</button>
+              <button className="text-button" type="button" aria-expanded={targetOpen} aria-controls="target-field" onClick={() => setTargetOpen(!targetOpen)}><Link2 size={14} /> {target ? 'Target website' : 'Add a website (optional)'}</button>
               {activeRun && <button className="text-button" type="button" onClick={() => openRun()}>Return to active task <ArrowUpRight size={14} /></button>}
             </div>
-            <div id="target-field" hidden={!targetOpen}><label className="target-label" htmlFor="target">Target website <small>Optional · preview label</small></label><input id="target" type="url" autoComplete="url" value={target} placeholder="https://example.org" onChange={event => { setTarget(event.target.value); setFormError('') }} /></div>
+            <div id="target-field" hidden={!targetOpen}><label className="target-label" htmlFor="target">Target website <small>Optional · leave blank to auto-search</small></label><input id="target" type="url" autoComplete="url" value={target} placeholder="https://example.org" onChange={event => { setTarget(event.target.value); setFormError('') }} /></div>
             {formError && <p id="task-error" className="feedback error" role="alert">{formError}</p>}
             {voice.notice && <p className="feedback" role="status">{voice.notice}</p>}
           </form>
@@ -291,10 +249,18 @@ function App() {
         </section>}
         {route && commandNotice && <p className="command-feedback" role="status">{commandNotice}</p>}
         {route && <Execution key={route.id} run={route} archived={Boolean(archived)} notices={prefs.notices}
-          pause={() => changeRun(item => ({ ...item, status: item.status === 'Paused' ? 'Running' : 'Paused' }))}
-          stop={reject => changeRun(item => stopRun(item, reject))} proceed={input => changeRun(item => transition(item, input))}
+          pause={() => changeRun(item => {
+            if (item.status === 'Paused') { liveAgent.current.resume(); return { ...item, status: 'Running' } }
+            liveAgent.current.pause(); return { ...item, status: 'Paused' }
+          })}
+          stop={reject => changeRun(item => { liveAgent.current.stop(); return stopRun(item, reject) })}
+          proceed={input => {
+            if (input && input !== 'approve' && input !== 'resume') liveAgent.current.selectChoice(input)
+            else liveAgent.current.resume()
+            changeRun(item => ({ ...item, status: 'Running', choices: undefined }))
+          }}
           inspect={event => inspect(route, event)} back={() => { setArchived(null); navigate(archived ? 'activity' : 'home') }}
-          listen={() => { setReading(announcement(route)); openAccess('Listen') }} read={play} edit={editAnswer} />}
+          listen={() => { setReading(announcement(route)); openAccess('Listen') }} read={play} edit={() => {}} />}
         {view === 'activity' && <History history={history} active={activeRun} open={openRun} home={selectHome} />}
         {view === 'help' && <Help example={pickExample} />}
         {view === 'access' && <Access tool={tool} select={setTool} task={task} setTask={setTask} toComposer={pickExample} voice={voice}
@@ -302,7 +268,12 @@ function App() {
           play={play} run={run} openRun={() => openRun()} settings={() => openDialog({ key: 'settings' })}
           runCommand={value => voiceAction.current(value)} commandNotice={commandNotice} level={prefs.detail} setLevel={value => updatePref('detail', value)}
           voiceURI={prefs.voiceURI} setVoice={value => updatePref('voiceURI', value)} launch={value => launch(value, true)}
-          proceed={input => changeRun(item => transition(item, input))} stop={reject => changeRun(item => stopRun(item, reject))} edit={editAnswer} />}
+          proceed={input => {
+            if (input && input !== 'approve' && input !== 'resume') liveAgent.current.selectChoice(input)
+            else liveAgent.current.resume()
+            changeRun(item => ({ ...item, status: 'Running', choices: undefined }))
+          }}
+          stop={reject => changeRun(item => { liveAgent.current.stop(); return stopRun(item, reject) })} edit={() => {}} />}
       </main>
       <footer className="footer">
         <button className="footer-access" type="button" onClick={() => openAccess()}><Waymark person /> <span>Assist · Accessibility</span></button>
@@ -316,5 +287,3 @@ function App() {
 }
 
 createRoot(document.getElementById('root')!).render(<App />)
-
-
