@@ -165,8 +165,11 @@ export class LiveAgentController {
     lang: string,
     onUpdate: (updater: (prev: Run | null) => Run | null) => void
   ) {
-    const host = "https://autonomous-web-agent-f24s.onrender.com"
-    const wsUrl = "wss://" + host + "/ws"
+    const host = "autonomous-web-agent-f24s.onrender.com"
+    const fallbackWs = "wss://" + host + "/ws"
+    const envWs = (import.meta as any).env?.VITE_BACKEND_WS_URL
+    const wsUrl = envWs && envWs.includes("autonomous-web-agent-f24s") ? envWs : fallbackWs
+
 
 
 
