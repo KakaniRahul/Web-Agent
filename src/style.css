@@ -576,3 +576,16 @@ dialog[open],
 .command-feedback { width: min(100%, 60rem); margin: 0 auto .8rem; font-size: .9em; color: var(--sub); }
 .checkpoint .error { color: #873329; font-weight: 600; }
 .tool-panel .checkpoint { margin-bottom: 1em; }
+@keyframes pulseGreen {
+  0%, 100% { box-shadow: 0 0 8px rgba(16, 185, 129, 0.4); }
+  50% { box-shadow: 0 0 20px rgba(16, 185, 129, 0.85); }
+}
+
+.route-active-green {
+  animation: pulseGreen 1.6s infinite ease-in-out;
+}
+
+@media (max-width: 768px) {
+  body, #root { overflow-x: hidden; }
+  .workspace, .execution { width: 100% !important; max-width: 100% !important; }
+}
