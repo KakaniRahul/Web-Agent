@@ -36,7 +36,7 @@ function App() {
   const liveAgent = useRef(new LiveAgentController())
   const voiceAction = useRef<(text: string, confidence?: number, spoken?: boolean) => void>(() => {})
   const speaker = useSpeaker(prefs.rate, prefs.voiceURI)
-  const voice = useVoice((text, final, confidence, commands) => {
+  const voice = useVoice((text: string, final: boolean, confidence: number, commands: boolean) => {
     if (commands) {
       if (final) { setTask(text); voiceAction.current(text, confidence, true) }
     } else { setTask(text); setFormError('') }
