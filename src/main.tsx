@@ -4,6 +4,7 @@ import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/
 import { Activity, ArrowRight, ArrowUpRight, ClipboardList, FileText, House, Info, Link2, Mic, Search, Settings, UserRoundCheck, X } from 'lucide-react'
 import { classify, createRun, examples, stopRun, transition, type AgentEvent, type Run } from './engine'
 import { Inspector, Route } from './route'
+import { commandFor, context, inputOptions, review } from './agent-assist'
 import { useSpeaker, useVoice } from './speech'
 import { defaults, Environment, Modal, readStored, Settings as PreferencesForm, Waymark, writeStored, type Preferences } from './chrome'
 import { Access, announcement, Execution, Help, History, terminal, tools, type Tool } from './workspaces'
@@ -31,9 +32,15 @@ function App() {
   const mainRef = useRef<HTMLElement>(null)
   const dialogTrigger = useRef<HTMLElement | null>(null)
   const changeFocus = useRef(false)
-  const voiceAction = useRef<(text: string, final: boolean) => boolean>(() => false)
-  const voice = useVoice((text, final) => { if (!voiceAction.current(text, final)) { setTask(text); setFormError('') } })
-  const speaker = useSpeaker(prefs.rate)
+  const [commandNotice, setCommandNotice] = useState('')
+  const approvalIntent = useRef<{ eventId: string; expires: number; spoken: boolean } | null>(null)
+  const voiceAction = useRef<(text: string, confidence?: number, spoken?: boolean) => void>(() => {})
+  const speaker = useSpeaker(prefs.rate, prefs.voiceURI)
+  const voice = useVoice((text, final, confidence, commands) => {
+    if (commands) {
+      if (final) { setTask(text); voiceAction.current(text, confidence, true) }
+    } else { setTask(text); setFormError('') }
+  }, speaker.state !== 'idle')
   const systemStill = useReducedMotion()
   const still = prefs.motion || Boolean(systemStill)
   const shown = archived ?? run
@@ -58,8 +65,7 @@ function App() {
   useEffect(() => {
     if (!run || !prefs.spoken || lastSpoken.current === latest) return
     lastSpoken.current = latest
-    setReading(latest)
-    speaker.speak(latest)
+    if (speaker.state === 'idle' || ['Approval required', 'Input required', 'Stopped', 'Verified'].includes(run.status)) play(latest)
   }, [latest, prefs.spoken])
   useEffect(() => {
     if (!changeFocus.current) return
@@ -72,7 +78,7 @@ function App() {
     composer.style.height = '0px'
     const minimum = parseFloat(getComputedStyle(composer).lineHeight)
     composer.style.height = Math.max(minimum, composer.scrollHeight) + 'px'
-  }, [task, view, prefs.scale])
+  }, [task, view, prefs.scale, prefs.line, prefs.letter, prefs.readable])
 
   function navigate(next: View) {
     if (next === view) return
@@ -97,7 +103,7 @@ function App() {
   }
   function selectHome() {
     setArchived(null)
-    navigate(activeRun ? 'run' : 'home')
+    navigate('home')
   }
   function pickExample(instruction: string) {
     setTask(instruction)
@@ -107,8 +113,11 @@ function App() {
   }
   function start(event?: FormEvent) {
     event?.preventDefault()
+    launch(task)
+  }
+  function launch(value: string, guided = false) {
     if (activeRun) { openRun(); return }
-    const instruction = task.trim()
+    const instruction = value.trim()
     if (!instruction) { setFormError('Enter an instruction to start a preview.'); taskRef.current?.focus(); return }
     let destination = ''
     if (target.trim()) {
@@ -129,38 +138,66 @@ function App() {
       return
     }
     setFormError('')
+    approvalIntent.current = null
     setRun(createRun(instruction, category, destination))
-    openRun()
+    setArchived(null)
+    if (!guided) openRun()
   }
 
-  voiceAction.current = (text, final) => {
-    const command = text.toLowerCase().trim().replace(/[.!?]+$/, '')
-    if (!run || terminal(run)) return false
-    if (command === 'pause task' && run.status === 'Running') {
-      if (final) setRun({ ...run, status: 'Paused' })
-      return true
+  function respond(text: string, announce = true) {
+    setCommandNotice(text)
+    if (announce) play(text)
+  }
+
+  voiceAction.current = (text, confidence, spoken = false) => {
+    const { key, index } = commandFor(text)
+    const intent = approvalIntent.current
+    if (key !== 'confirm' && key !== 'repeat') approvalIntent.current = null
+    if (dialog) { respond('Close the dialog before running another command.', false); return }
+    if (key === 'home') { selectHome(); return }
+    if (key === 'silent') { speaker.stop(); return }
+    if (key === 'repeat') { respond(reading || latest); return }
+    if (key === 'location' || key === 'next' || key === 'options' || key === 'page' || key === 'errors' || key === 'review') {
+      const action = { location: 'Where am I?', next: 'What happens next?', options: 'Explain choices', page: 'Describe page', errors: 'Error recovery', review: 'Review before submitting' }[key]
+      respond(context(run, action)); return
     }
-    if (command === 'resume task' && run.status === 'Paused') {
-      if (final) setRun({ ...run, status: 'Running' })
-      return true
+    if (!activeRun && (key === 'start' || classify(text))) { launch(key === 'start' ? task : text); return }
+    if (!run || !activeRun) { respond('There is no active task. Try a sample instruction such as “Find a free AI workshop.”'); return }
+    if (key === 'inspect') { inspect(run, run.events[run.index]); return }
+    if (key === 'pause' && run.status === 'Running') { setRun({ ...run, status: 'Paused' }); respond('Task paused.'); return }
+    if (key === 'resume' && run.status === 'Paused') { setRun({ ...run, status: 'Running' }); respond('Task resumed.'); return }
+    if (key === 'stop' || key === 'reject' && run.status === 'Approval required') {
+      const stopped = stopRun(run, key === 'reject')
+      setRun(stopped); respond(stopped.summary); return
     }
-    if (command === 'stop task') {
-      if (final) setRun(stopRun(run))
-      return true
+    if (key === 'select' && run.status === 'Input required') {
+      const choice = inputOptions(run)[index]
+      if (!choice) { respond('That option is unavailable. Ask me to read your options.'); return }
+      if (run.events[run.index].operation === 'choose' && choice.value !== 'practical') { respond('That workshop is full or has a fee. Ask me to read your options.'); return }
+      setRun(transition(run, choice.value)); respond('Selected ' + choice.label + '.'); return
     }
-    if (command === 'review approval' && run.status === 'Approval required') {
-      if (final) {
-        openRun()
-        requestAnimationFrame(() => document.getElementById('approval')?.focus())
+    if (run.status === 'Approval required' && (key === 'approval' || key === 'confirm')) {
+      const eventId = run.events[run.index].id
+      const reliable = !spoken || (confidence !== undefined && confidence >= .78)
+      if (!reliable) {
+        approvalIntent.current = null
+        respond(review(run) + ' Voice confidence was too low. Say “Approve” clearly to restart confirmation, or use the Approve button.')
+        return
       }
-      return true
+      if (key === 'confirm' && intent?.eventId === eventId && intent.expires >= Date.now() && intent.spoken === spoken) {
+        approvalIntent.current = null
+        setRun(transition(run, 'approve')); respond('Approved. Simulated submission is in progress.'); return
+      }
+      approvalIntent.current = key === 'approval' ? { eventId, expires: Date.now() + 60000, spoken } : null
+      respond(review(run) + (key === 'approval' ? ' To explicitly approve, ' + (spoken ? 'say' : 'enter') + ' “Confirm simulated submission”.' : ' Start by saying or entering “Approve”.'))
+      return
     }
-    return false
+    respond('That command is unavailable at this step. Ask “Where am I?” or “Read my options”.')
   }
 
   useEffect(() => {
     function keys(event: KeyboardEvent) {
-      if (dialog || event.defaultPrevented || !event.altKey || event.ctrlKey || event.metaKey) return
+      if (!prefs.keyboard || dialog || event.defaultPrevented || !event.altKey || event.ctrlKey || event.metaKey) return
       if (event.code === 'KeyH') { event.preventDefault(); selectHome() }
       if (event.code === 'KeyA') { event.preventDefault(); navigate('activity') }
       if (event.code === 'KeyV') { event.preventDefault(); openAccess('Voice') }
@@ -169,21 +206,34 @@ function App() {
     return () => window.removeEventListener('keydown', keys)
   })
 
-  function play(value: string) { setReading(value); speaker.speak(value) }
+  function play(value: string) {
+    setReading(value)
+    if (speaker.supported) voice.suspend()
+    speaker.speak(value)
+  }
+  function editAnswer() {
+    if (!run || run.status !== 'Approval required') return
+    const index = run.events.map((event, i) => i < run.index && event.gate === 'input').lastIndexOf(true)
+    if (index < 0) return
+    approvalIntent.current = null
+    const events = run.events.map((item, i) => i < index ? item : { ...item, status: i === index ? 'Input required' as const : 'Pending' as const, timestamp: undefined, duration: undefined, startedAt: i === index ? Date.now() : undefined })
+    setRun({ ...run, index, status: 'Input required', events })
+  }
   function inspect(currentRun: Run, event: AgentEvent) { openDialog({ key: 'inspect', run: currentRun, eventId: event.id }) }
   function updatePref<K extends keyof Preferences>(key: K, value: Preferences[K]) {
     setPrefs(previous => ({ ...previous, [key]: value }))
   }
   function changeRun(update: (taskRun: Run) => Run) {
-    if (run && !archived && !terminal(run)) setRun(previous => previous === run ? update(run) : previous)
+    if (run && (view !== 'run' || !archived) && !terminal(run)) setRun(previous => previous === run ? update(run) : previous)
   }
 
+  const preferenceClasses = [prefs.contrast && 'contrast', prefs.opaque && 'opaque', prefs.readable && 'readable', prefs.targets && 'large-targets', still && 'still'].filter(Boolean).join(' ')
   return <MotionConfig reducedMotion={still ? 'always' : 'never'} transition={spring}>
-    <div className={'app view-' + view + (prefs.contrast ? ' contrast' : '') + (still ? ' still' : '')} style={{ fontSize: prefs.scale + '%' }}>
+    <div className={'app view-' + view + ' ' + preferenceClasses} style={{ fontSize: prefs.scale + '%', '--line-spacing': prefs.line, '--letter-spacing': prefs.letter + 'em' } as React.CSSProperties}>
       <a className="skip-link" href="#main">Skip to main content</a>
       <Environment />
       <header className={'topbar' + (route ? ' route-open' : '')}>
-        <button className="wordmark" type="button" onClick={selectHome}><Waymark /><span>Wayfarer</span></button>
+        <button className="wordmark" type="button" onClick={selectHome}><Waymark /><span>Web Agent</span></button>
         <motion.div className={'nav-shell' + (route ? ' expanded' : '')} layout={!still} transition={spring}>
           <nav className="primary-nav" aria-label="Primary">
             {navItems.map(({ label, view: page, Icon }) => {
@@ -201,7 +251,7 @@ function App() {
           </AnimatePresence>
         </motion.div>
         <div className="utility">
-          <button className="access-control" type="button" aria-label="Accessibility workspace" aria-current={view === 'access' ? 'page' : undefined} title="Accessibility workspace" onClick={() => openAccess()}><Waymark person /></button>
+          <button className="access-control" type="button" aria-label="Assist accessibility workspace" aria-current={view === 'access' ? 'page' : undefined} title="Assist · Accessibility" onClick={() => openAccess()}><Waymark person /></button>
           <span aria-hidden="true" />
           <button className="icon-button settings-control" type="button" aria-label="Preferences" title="Preferences" onClick={() => openDialog({ key: 'settings' })}><Settings size={25} /></button>
         </div>
@@ -211,7 +261,7 @@ function App() {
         {view === 'home' && <section className="hero" aria-labelledby="hero-heading">
           <h1 id="hero-heading">The web, by intention.</h1>
           <p className="eyebrow hero-kicker">Autonomous web task agent</p>
-          <p className="hero-intro">Describe what you want to do. Wayfarer navigates, interacts<br className="desktop-break" /> and completes web tasks with you in control.</p>
+          <p className="hero-intro">Describe what you want to do. Web Agent navigates, interacts<br className="desktop-break" /> and completes web tasks with you in control.</p>
           <form className="task-form" onSubmit={start} noValidate>
             <div className="composer">
               <span className="composer-tick" aria-hidden="true" />
@@ -222,7 +272,7 @@ function App() {
                 onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); start() } }} />
               <div className="composer-controls">
                 {task && <button className="icon-button clear-task" type="button" aria-label="Clear instruction" title="Clear instruction" onClick={() => { setTask(''); setFormError(''); taskRef.current?.focus() }}><X size={18} /></button>}
-                <button className={'mic-button' + (voice.listening ? ' listening' : '')} type="button" aria-label={voice.listening ? 'Stop listening' : 'Dictate instruction'} aria-pressed={voice.listening} title="Voice input" onClick={voice.toggle}><Mic size={26} /></button>
+                <button className={'mic-button' + (voice.listening ? ' listening' : '')} type="button" aria-label={voice.listening ? 'Stop listening' : 'Dictate instruction'} aria-pressed={voice.listening} title="Voice input" onClick={() => voice.toggle(false)}><Mic size={26} /></button>
                 <button className="submit" type="submit" aria-label="Start task preview" title="Start preview"><ArrowRight size={31} strokeWidth={1.65} /></button>
               </div>
             </div>
@@ -239,23 +289,27 @@ function App() {
             return <button className="chip" type="button" key={label} onClick={() => pickExample(instruction)}><Icon size={21} />{label}</button>
           })}</div>
         </section>}
+        {route && commandNotice && <p className="command-feedback" role="status">{commandNotice}</p>}
         {route && <Execution key={route.id} run={route} archived={Boolean(archived)} notices={prefs.notices}
           pause={() => changeRun(item => ({ ...item, status: item.status === 'Paused' ? 'Running' : 'Paused' }))}
           stop={reject => changeRun(item => stopRun(item, reject))} proceed={input => changeRun(item => transition(item, input))}
           inspect={event => inspect(route, event)} back={() => { setArchived(null); navigate(archived ? 'activity' : 'home') }}
-          listen={() => { setReading(announcement(route)); openAccess('Listen') }} />}
+          listen={() => { setReading(announcement(route)); openAccess('Listen') }} read={play} edit={editAnswer} />}
         {view === 'activity' && <History history={history} active={activeRun} open={openRun} home={selectHome} />}
         {view === 'help' && <Help example={pickExample} />}
         {view === 'access' && <Access tool={tool} select={setTool} task={task} setTask={setTask} toComposer={pickExample} voice={voice}
           speaker={speaker} rate={prefs.rate} setRate={value => updatePref('rate', value)} reading={reading} latest={latest}
-          play={play} run={run} openRun={() => openRun()} settings={() => openDialog({ key: 'settings' })} />}
+          play={play} run={run} openRun={() => openRun()} settings={() => openDialog({ key: 'settings' })}
+          runCommand={value => voiceAction.current(value)} commandNotice={commandNotice} level={prefs.detail} setLevel={value => updatePref('detail', value)}
+          voiceURI={prefs.voiceURI} setVoice={value => updatePref('voiceURI', value)} launch={value => launch(value, true)}
+          proceed={input => changeRun(item => transition(item, input))} stop={reject => changeRun(item => stopRun(item, reject))} edit={editAnswer} />}
       </main>
       <footer className="footer">
-        <button className="footer-access" type="button" onClick={() => openAccess()}><Waymark person /> <span>Accessible for everyone</span></button>
+        <button className="footer-access" type="button" onClick={() => openAccess()}><Waymark person /> <span>Assist · Accessibility</span></button>
         <span className="footer-divider" aria-hidden="true" />
         <nav aria-label="Accessibility shortcuts">{tools.map(({ name }) => <button key={name} type="button" onClick={() => openAccess(name)}>{name}</button>)}</nav>
       </footer>
-      {dialog?.key === 'settings' && <Modal title="Preferences" close={closeDialog}><PreferencesForm prefs={prefs} change={updatePref} reset={() => setPrefs(defaults)} help={() => { closeDialog(false); navigate('help') }} /></Modal>}
+      {dialog?.key === 'settings' && <Modal title="Preferences" close={closeDialog}><PreferencesForm prefs={prefs} change={updatePref} reset={() => setPrefs(defaults)} voices={speaker.voices} help={() => { closeDialog(false); navigate('help') }} /></Modal>}
       {inspected && <Modal title={inspected.label} close={closeDialog}><Inspector event={inspected} /></Modal>}
     </div>
   </MotionConfig>

@@ -1,8 +1,9 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { CircleHelp, RotateCcw, X } from 'lucide-react'
+import { detailLevels, type Detail } from './agent-assist'
 
-export type Preferences = { contrast: boolean; scale: number; rate: number; motion: boolean; spoken: boolean; notices: boolean }
-export const defaults: Preferences = { contrast: false, scale: 100, rate: 1, motion: false, spoken: false, notices: true }
+export type Preferences = { contrast: boolean; scale: number; rate: number; motion: boolean; spoken: boolean; notices: boolean; line: number; letter: number; readable: boolean; targets: boolean; opaque: boolean; voiceURI: string; detail: Detail; keyboard: boolean }
+export const defaults: Preferences = { contrast: false, scale: 100, rate: 1, motion: false, spoken: false, notices: true, line: 1.55, letter: 0, readable: false, targets: false, opaque: false, voiceURI: '', detail: 'Standard', keyboard: true }
 
 export function readStored<T,>(key: string, fallback: T): T {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback } catch { return fallback }
@@ -47,10 +48,17 @@ export function Range({ label, value, min, max, step, unit, change }: { label: s
   const id = 'range-' + label.toLowerCase().replaceAll(' ', '-')
   return <div className="setting range"><label htmlFor={id}>{label}</label><input id={id} type="range" min={min} max={max} step={step} value={value} onChange={event => change(event.target.valueAsNumber)} /><output htmlFor={id}>{value}{unit}</output></div>
 }
-export function Settings({ prefs, change, reset, help }: { prefs: Preferences; change: <K extends keyof Preferences>(key: K, value: Preferences[K]) => void; reset: () => void; help: () => void }) {
+export function Settings({ prefs, change, reset, help, voices }: { prefs: Preferences; change: <K extends keyof Preferences>(key: K, value: Preferences[K]) => void; reset: () => void; help: () => void; voices: SpeechSynthesisVoice[] }) {
   return <>
     <fieldset><legend>Appearance</legend><label className="setting"><span>High contrast</span><input type="checkbox" checked={prefs.contrast} onChange={e => change('contrast', e.target.checked)} /></label><Range label="Text size" value={prefs.scale} min={100} max={150} step={10} unit="%" change={value => change('scale', value)} /></fieldset>
     <fieldset><legend>Motion and audio</legend><label className="setting"><span>Reduce motion</span><input type="checkbox" checked={prefs.motion} onChange={e => change('motion', e.target.checked)} /></label><label className="setting"><span>Spoken progress announcements</span><input type="checkbox" checked={prefs.spoken} onChange={e => change('spoken', e.target.checked)} /></label><Range label="Speaking rate" value={prefs.rate} min={.5} max={2} step={.1} unit="×" change={value => change('rate', value)} /></fieldset>
+    <fieldset><legend>Reading and interaction</legend>
+      <Range label="Line spacing" value={prefs.line} min={1.35} max={2.15} step={.2} unit="×" change={value => change('line', value)} />
+      <Range label="Letter spacing" value={prefs.letter} min={0} max={.12} step={.03} unit=" em" change={value => change('letter', value)} />
+      {([{ key: 'readable', label: 'Readable sans serif' }, { key: 'targets', label: 'Larger interaction targets' }, { key: 'opaque', label: 'Reduce transparency' }, { key: 'keyboard', label: 'Enable keyboard shortcuts' }] as const).map(({ key, label }) => <label key={key} className="setting"><span>{label}</span><input type="checkbox" checked={prefs[key]} onChange={event => change(key, event.target.checked)} /></label>)}
+      <label className="field">Default information detail<select value={prefs.detail} onChange={event => change('detail', event.target.value as Detail)}>{detailLevels.map(item => <option key={item}>{item}</option>)}</select></label>
+      <label className="field">Spoken voice<select value={prefs.voiceURI} onChange={event => change('voiceURI', event.target.value)}><option value="">Browser default</option>{voices.map(item => <option key={item.voiceURI} value={item.voiceURI}>{item.name} · {item.lang}</option>)}</select></label>
+    </fieldset>
     <fieldset><legend>Notifications</legend><label className="setting"><span>In-app completion notice</span><input type="checkbox" checked={prefs.notices} onChange={e => change('notices', e.target.checked)} /></label></fieldset>
     <div className="inline-actions"><button className="text-button" type="button" onClick={reset}><RotateCcw size={16} /> Reset preferences</button><button className="text-button" type="button" onClick={help}><CircleHelp size={16} /> Keyboard shortcuts</button></div>
   </>

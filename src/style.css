@@ -551,3 +551,29 @@ dialog[open],
 .app.still .access-tile:hover { transform: none; }
 .contrast .route-pending { stroke: #766453; }
 
+
+/* Independent reading and interaction preferences */
+.app { letter-spacing: var(--letter-spacing, 0em); }
+.app :is(main p, main li, .dialog-body p, .inspection dd, blockquote, .field, .setting) { line-height: var(--line-spacing, 1.55); }
+.app .composer textarea { line-height: var(--line-spacing, 1.55); letter-spacing: inherit; }
+.readable :is(h1, h2, .wordmark) { font-family: "Segoe UI", system-ui, sans-serif; letter-spacing: inherit; }
+.large-targets :is(button, input:not([type="checkbox"]), select, summary) { min-height: 44px; }
+.large-targets .icon-button { min-width: 44px; }
+.large-targets :is(button, summary) + :is(button, summary) { margin-block: 2px; }
+.app:is(.opaque, .contrast) :is(.nav-shell, .composer, .checkpoint, .tool-panel, .detail-panel, dialog, .chip, .access-tile) {
+  background: #fff8ed;
+  border-color: #87765f;
+  backdrop-filter: none;
+}
+.app:is(.opaque, .contrast) :is(.nav-shell, .composer)::before { display: none; }
+.app:is(.opaque, .contrast) .access-tile.lilac { background: #efe8f4; }
+.app:is(.opaque, .contrast) .access-tile.peach { background: #f6e8de; }
+.app:is(.opaque, .contrast) .access-tile.sage { background: #edf2e8; }
+.app:is(.opaque, .contrast) .access-tile.ochre { background: #f8eed8; }
+.context-help { margin-top: 1.1rem; border-top: 1px solid var(--line); padding-top: .55rem; }
+.context-help summary { cursor: pointer; padding: .5em 0; font-weight: 600; }
+.context-help p { margin: .8em 0 .3em; }
+.command-feedback { width: min(100%, 60rem); margin: 0 auto .8rem; font-size: .9em; color: var(--sub); }
+.checkpoint .error { color: #873329; font-weight: 600; }
+.tool-panel .checkpoint { margin-bottom: 1em; }
+

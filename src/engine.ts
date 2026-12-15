@@ -31,6 +31,7 @@ export type Run = {
   events: AgentEvent[]
   summary: string
   field?: string
+  fields?: Record<string, string>
 }
 const step = (operation: string, label: string, action: string, reason: string, evidence: string, options?: Partial<Step>): Step =>
   ({ operation, label, action, reason, evidence, ...options })
@@ -43,6 +44,8 @@ const recipes: Record<Category, { site: string; summary: string; steps: Step[] }
       step('explore', 'Explore', 'Opened the sample workshop catalog.', 'Look for a free beginner-friendly workshop.', 'Sample catalog · Online learning'),
       step('calendar', 'Find events', 'Found three sample AI workshops.', 'Check cost, format and availability.', 'Practical AI Foundations · Free · Online · Seats available'),
       step('compare', 'Compare', 'Selected Practical AI Foundations.', 'It meets the cost and availability requirements.', 'Two alternatives were paid or full.'),
+      step('choose', 'Choose workshop', 'Recorded the workshop selection.', 'Compare cost and availability before choosing.', 'Practical AI Foundations is the only free workshop with a seat.', { gate: 'input' }),
+      step('input', 'Reminder preference', 'Recorded a reminder preference.', 'Review what the demo form would send.', 'The sample attendee email is jordan@example.org.', { gate: 'input' }),
       step('form', 'Fill form', 'Prepared a registration using sample attendee details.', 'Make the proposed registration available for review.', 'Sample attendee · Jordan Example · jordan@example.org'),
       step('approve', 'Approve', 'Reviewed the proposed workshop registration.', 'Registration requires explicit consent.', 'Practical AI Foundations · ₹0 · One sample seat', { gate: 'approval' }),
       step('verify', 'Verify', 'Checked the sample registration receipt.', 'Confirm the preview reached the expected result.', 'Demo reference WF-1042', { outcome: 'verified' }),
@@ -134,13 +137,18 @@ export function transition(run: Run, input?: string): Run {
     const gate = event.gate === 'approval' ? 'Approval required' : 'Input required'
     return { ...run, status: gate, events: run.events.map(item => item === event ? { ...item, status: gate } : item) }
   }
+  if (run.status === 'Approval required' && input !== 'approve') return run
+  if (run.status === 'Input required' && !input) return run
+  if (!['Running', 'Input required', 'Approval required'].includes(run.status)) return run
+  const answer = run.status === 'Input required' ? input : undefined
   const now = Date.now()
   const status = event.outcome === 'failed' ? 'Failed' : event.outcome === 'verified' ? 'Verified' : 'Completed'
   const last = run.index === run.events.length - 1
   return {
-    ...run, index: last ? run.index : run.index + 1, status: last ? 'Verified' : 'Running', field: input || run.field,
+    ...run, index: last ? run.index : run.index + 1, status: last ? 'Verified' : 'Running', field: answer || run.field,
+    fields: answer ? { ...run.fields, [event.operation]: answer } : run.fields,
     events: run.events.map((item, index) => index === run.index
-      ? { ...item, status, timestamp: now, duration: now - (item.startedAt ?? now), evidence: input ? item.evidence + '. Selected: ' + input : item.evidence }
+      ? { ...item, status, timestamp: now, duration: now - (item.startedAt ?? now), evidence: item.evidence }
       : index === run.index + 1 ? { ...item, status: 'In progress', startedAt: now } : item),
   }
 }

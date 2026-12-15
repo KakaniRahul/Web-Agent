@@ -1,6 +1,6 @@
-# Wayfarer
+# Autonomous Web Task Agent
 
-Wayfarer is a local frontend preview for an accessible web task agent. The home screen follows the supplied reference, with a task composer and an expandable execution route.
+Web Agent is a local frontend preview for an accessible web task agent. The home screen follows the supplied reference, with a task composer and an expandable execution route.
 
 ## Run locally
 
@@ -20,7 +20,7 @@ npm run preview
 
 ## Try the preview
 
-- **Register** finds a free AI workshop, compares sample events and waits for approval before verifying a demo receipt.
+- **Register** finds a free AI workshop, compares sample events, asks for a workshop and reminder preference, and waits for approval before verifying a demo receipt.
 - **Compare** filters sample laptops by price and memory and shows a rejected branch.
 - **Search** summarises sample renewable-energy briefings.
 - **Fill a form** asks for a programme, then waits for approval before simulating submission.
@@ -28,7 +28,15 @@ npm run preview
 
 Choose a shortcut to fill the composer, then press Enter or select the arrow. Use Shift+Enter for a new line. Select a route node to inspect its reasoning and evidence. Activity keeps finished and stopped routes in the current browser.
 
-The accessibility workspace offers Voice, Listen, Simplify and Guided Assistance. Voice and playback use browser speech capabilities. Availability depends on browser support, device permissions and installed voices. The editable transcript and visible announcements remain available throughout. Preferences store high contrast, text size, reduced motion, speech speed, spoken progress and the completion notice locally.
+The Assist accessibility workspace offers Voice, Listen, Simplify and Guided Assistance. Voice and playback use browser speech capabilities. Availability depends on browser support, device permissions and installed voices. The editable transcript and visible announcements remain available throughout. Preferences store high contrast, text size, reduced motion, speech speed, spoken progress and the completion notice locally.
+
+## Assist and hands-free controls
+
+Open **Assist · Accessibility** to use Voice, Listen, Simplify or Guided Assistance. Voice commands also have a text fallback. Try “Find a free AI workshop”, “Read my options”, “Select the first option”, “Where am I?”, “What happens next?”, “Describe page”, “Inspect”, “Repeat that”, “Pause the task”, “Continue”, “Stop everything”, and “Go home”.
+
+During review, choose Approve or Reject on the screen. For voice, “Approve” reads the proposed action. A separate, confidently recognised “Confirm simulated submission” is required to proceed. If your browser does not report sufficient confidence, use the text command or keyboard confirmation. Recognition is suspended while the agent speaks.
+
+Listen and Simplify offer three information levels. Guided Assistance uses actual task checkpoints in the workshop and college registration simulations. The route also has a static text view. Preferences are saved locally.
 
 ## Simulation and integration
 
