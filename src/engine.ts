@@ -302,8 +302,6 @@ export class LiveAgentController {
           : null
       )
     }
-
-
   pause() {
     this.ws?.send(JSON.stringify({ type: 'pause' }))
   }
