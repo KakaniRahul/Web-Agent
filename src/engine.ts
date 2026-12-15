@@ -165,8 +165,8 @@ export class LiveAgentController {
     lang: string,
     onUpdate: (updater: (prev: Run | null) => Run | null) => void
   ) {
-    const rawUrl = (import.meta as any).env?.VITE_BACKEND_WS_URL || 'https://autonomous-web-agent-f24s.onrender.com'
-    const wsUrl = rawUrl.replace('wss://https://', 'wss://')
+    const wsUrl = 'https://autonomous-web-agent-f24s.onrender.com'
+
 
     const initialEvent: AgentEvent = {
       id: 'init-' + Date.now(),
