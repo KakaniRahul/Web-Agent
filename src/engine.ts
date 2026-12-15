@@ -291,17 +291,19 @@ export class LiveAgentController {
       }
     }
 
-        this.ws.onerror = () => {
+           this.ws.onerror = () => {
       onUpdate((prev) =>
         prev
           ? {
               ...prev,
               status: 'Stopped',
-              summary: 'Failed connecting to: ' + wsUrl + ' — Check Render Logs for WebSocket details.',
+              summary: 'Connection error. Render server may be waking up—wait 30 seconds and try again.',
             }
           : null
       )
     }
+  }
+
   pause() {
     this.ws?.send(JSON.stringify({ type: 'pause' }))
   }
