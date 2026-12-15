@@ -204,7 +204,7 @@ function App() {
             {route && <motion.section key={route.id} className="route-deck" aria-label="Adaptive navigation canvas"
               initial={still ? false : { opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: still ? 0 : .3 }}>
               <div className="deck-head"><span className="eyebrow"><Waymark /> Execution route</span><span className="preview-tag"><span /> Live cloud agent</span></div>
-              <Route run={route} still={still} inspect={event => inspect(route, event)} />
+              <Route run={route} still={still} inspect={(event: AgentEvent) => inspect(route, event)} />
             </motion.section>}
           </AnimatePresence>
         </motion.div>
